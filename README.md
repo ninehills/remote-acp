@@ -40,6 +40,7 @@ install -m 755 remote-acp-darwin-arm64 "$HOME/.local/bin/remote-acp"
 
 新建会话，点击输入框下方的**模型按钮**。左侧选具体模型，右侧选**思考等级**和**云环境或项目**。首条回复会显示所选目标。
 
+- 用输入框的回形针添加图片（支持多张）、UTF-8 文本，或 T3 Code 已提取文字的 Word、Excel、PowerPoint 文档。
 - 选 `Gemini Neon` 和 `High` 会调用 `gemini-4-neon-high`。跟随 CLI 默认模型或选择无分档的模型时，隐藏思考等级。
 - 也可单独发送 `/env my-env`、`/project org/repo`、`/model 模型ID` 或 `/effort high`。不带参数查看列表，加 `--refresh` 刷新。
 - 续聊时两端都能调整思考等级，AGY 还能切换模型。切换环境、项目或 Codex 模型需新建会话。
@@ -64,7 +65,7 @@ t3 thread start --local --provider acpRegistry_antigravity_remote --model gemini
 ## 会话与数据
 
 - 固定目标可用 `remote-acp codex --env <环境ID>` 或 `remote-acp agy --project <项目名>`。追加 `--thread <ID>` 或 `--conversation <ID>` 可接入已有云端会话，只回放接入后的记录。
-- 提示词、回复和工具事件以明文保存在用户配置目录的 `remote-acp/sessions.sqlite`。可用 `--db` 或 `REMOTE_ACP_DB` 指定路径，刷新和运行时需保持一致。
+- 提示词、内嵌图片与资源、回复和工具事件以明文保存在用户配置目录的 `remote-acp/sessions.sqlite`。可用 `--db` 或 `REMOTE_ACP_DB` 指定路径，刷新和运行时需保持一致。
 - Codex 提供推理摘要和工具事件。AGY 支持审批与选择题，完整变更用 `agy agentview --remote-agent` 查看。
 - 取消会停止本地进程，云端进度可在官方客户端查看。适配器不启动客户端传入的本地 MCP 服务。
 
@@ -79,6 +80,7 @@ make build
 make check
 # 以下命令会调用两个真实后端并消耗额度
 REMOTE_ACP_TEST_ENV_NAME=my-env REMOTE_ACP_TEST_PROJECT_NAME=org/repo make e2e-selection
+make e2e-attachments
 ```
 
 推送 `vX.Y.Z` 标签后，GitHub Actions 自动测试并发版。补发时打开 [Release 工作流](https://github.com/ninehills/remote-acp/actions/workflows/release.yml)，选择 **Run workflow** 并输入已有标签。

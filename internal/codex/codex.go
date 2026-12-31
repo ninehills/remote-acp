@@ -72,6 +72,13 @@ func arguments(t *agent.Turn) []string {
 			args = append(args, "--env", t.Target)
 		}
 	}
+	for _, file := range t.Images {
+		args = append(args, "--image", file)
+	}
+	// 首轮 --image 接受多个路径，需将读取 stdin 的 "-" 与最后一个路径分隔。
+	if len(t.Images) > 0 {
+		args = append(args, "--")
+	}
 	return append(args, "-")
 }
 

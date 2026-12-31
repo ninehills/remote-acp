@@ -5,7 +5,7 @@ TCK := uvx --from git+https://github.com/agentclientprotocol/acp-tck@v0.6.0 acp-
 TCK_codex = --env "$${REMOTE_ACP_ENV:-}"
 TCK_agy = --project "$${REMOTE_ACP_PROJECT:-}" --conversation "$${REMOTE_ACP_TEST_CONVERSATION:-}"
 export REMOTE_ACP_TEST_BINARY := $(BINARY)
-.PHONY: build check race e2e e2e-selection tck-codex tck-agy
+.PHONY: build check race e2e e2e-selection e2e-attachments tck-codex tck-agy
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o "$(BINARY)" ./cmd/remote-acp
@@ -24,6 +24,10 @@ race:
 e2e: build
 	REMOTE_ACP_LIVE=codex go test -timeout 15m -v -count=1 -run '^(TestCloud|TestCodexInvalidEnv|TestCodexMidTurnCancel)$$' ./tests
 	REMOTE_ACP_LIVE=agy go test -timeout 20m -v -count=1 -run '^(TestCloud|TestAGY.*)$$' ./tests
+
+e2e-attachments: build
+	REMOTE_ACP_LIVE=codex go test -timeout 12m -v -count=1 -run '^TestCloudAttachments$$' ./tests
+	REMOTE_ACP_LIVE=agy go test -timeout 12m -v -count=1 -run '^TestCloudAttachments$$' ./tests
 
 e2e-selection: build
 	@test -n "$$REMOTE_ACP_TEST_ENV_NAME" && test -n "$$REMOTE_ACP_TEST_PROJECT_NAME" || { echo "请设置 REMOTE_ACP_TEST_ENV_NAME 和 REMOTE_ACP_TEST_PROJECT_NAME"; exit 1; }

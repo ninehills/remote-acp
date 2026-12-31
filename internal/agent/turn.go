@@ -11,6 +11,7 @@ import (
 
 type Turn struct {
 	store.Session
+	Images   []string
 	Number   int64
 	server   *server
 	markdown agyMarkdown

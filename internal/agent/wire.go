@@ -35,8 +35,9 @@ type frame struct {
 		Session   string          `json:"sessionId"`
 		RequestID json.RawMessage `json:"requestId"`
 	} `json:"params"`
-	line      []byte
-	cancelled bool
+	line        []byte
+	largePrompt []acp.ContentBlock
+	cancelled   bool
 }
 
 func newWire(ctx context.Context, out io.Writer, commands []acp.AvailableCommand) *wire {
@@ -47,7 +48,7 @@ func newWire(ctx context.Context, out io.Writer, commands []acp.AvailableCommand
 func (w *wire) read(r io.Reader) {
 	defer func() { _ = w.toSDK.Close() }()
 	sc := bufio.NewScanner(r)
-	sc.Buffer(nil, 10<<20)
+	sc.Buffer(nil, 112<<20) // 80 MiB 图片编码为 Base64 后的大小，另留提示词和协议信封空间。
 	for sc.Scan() && w.ctx.Err() == nil {
 		line := append(bytes.Clone(sc.Bytes()), '\n')
 		if err := w.receive(line); err != nil {
@@ -83,6 +84,24 @@ func (w *wire) receive(line []byte) error {
 		return w.respond(m.ID, nil, acp.NewInvalidRequest("请先调用 initialize"))
 	}
 	sid := m.Params.Session
+	if len(line) >= 10<<20 {
+		if m.Method != acp.AgentMethodSessionPrompt || sid == "" || m.ID == nil {
+			return w.respond(m.ID, nil, acp.NewInvalidParams("请求过大"))
+		}
+		// SDK 的单行上限为 10 MiB。大提示词暂存于同一会话的请求队列，仍由 SDK 调度和取消。
+		var request struct {
+			Params acp.PromptRequest `json:"params"`
+		}
+		if err := json.Unmarshal(line, &request); err != nil {
+			return w.respond(m.ID, nil, acp.NewInvalidParams("附件消息格式错误"))
+		}
+		m.largePrompt = request.Params.Prompt
+		short, err := json.Marshal(map[string]any{"jsonrpc": m.Version, "id": m.ID, "method": m.Method, "params": acp.PromptRequest{SessionId: request.Params.SessionId}})
+		if err != nil {
+			return err
+		}
+		line = append(short, '\n')
+	}
 	switch m.Method {
 	case acp.AgentMethodInitialize:
 		w.initID = m.ID
@@ -103,6 +122,18 @@ func (w *wire) receive(line []byte) error {
 	return err
 }
 
+func (w *wire) takePrompt(sid acp.SessionId) []acp.ContentBlock {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	q := w.queues[string(sid)]
+	if len(q) == 0 {
+		return nil
+	}
+	blocks := q[0].largePrompt
+	q[0].largePrompt = nil
+	return blocks
+}
+
 func (w *wire) cancelPending(m frame) {
 	for sid, q := range w.queues {
 		if m.Method == acp.AgentMethodSessionCancel && sid != m.Params.Session {
@@ -117,6 +148,7 @@ func (w *wire) cancelPending(m frame) {
 			}
 			q[i].cancelled = true
 			q[i].line = nil
+			q[i].largePrompt = nil
 		}
 	}
 }

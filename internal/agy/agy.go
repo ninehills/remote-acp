@@ -3,6 +3,7 @@ package agy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -22,6 +23,8 @@ type dialogue struct {
 	stream                       textStream
 	sent, working, help, checked bool
 	pending, answered            menu
+	attachments                  int
+	attachedAt                   time.Time
 	questions                    int
 	changed                      time.Time
 }
@@ -197,6 +200,9 @@ func (d *dialogue) prepare(ctx context.Context, prompt string) error {
 	if strings.Contains(screen, "⚠ Conversation Not Found") || strings.Contains(screen, "is a local conversation") {
 		return errors.New("agy 未找到指定远端会话")
 	}
+	if !d.attachedAt.IsZero() && time.Since(d.attachedAt) > 12*time.Second {
+		return errors.New("AGY 未确认图片附件，已停止发送")
+	}
 	if d.state.State != osc7501.StateIdle || strings.Contains(screen, "Loading conversation") {
 		return nil
 	}
@@ -218,7 +224,8 @@ func (d *dialogue) prepare(ctx context.Context, prompt string) error {
 		d.help = false
 		return d.p.Keys("\x1b")
 	}
-	if _, ready := body(screen); !ready {
+	head, ready := body(screen)
+	if !ready {
 		return nil
 	}
 	// 启动时状态行会先报告 CLI 的默认模型，等待本次选择生效后再发出提示词。
@@ -235,6 +242,18 @@ func (d *dialogue) prepare(ctx context.Context, prompt string) error {
 		}
 		time.Sleep(100 * time.Millisecond)
 		return d.p.Keys("\r")
+	}
+	if d.attachments > 0 {
+		banner := fmt.Sprintf("📎 %d media attached", d.attachments)
+		if !strings.Contains(head[strings.LastIndexByte(head, '\n')+1:], banner) {
+			return nil
+		}
+	}
+	if d.attachments < len(d.turn.Images) {
+		file := d.turn.Images[d.attachments]
+		d.attachments++
+		d.attachedAt = time.Now()
+		return d.p.Keys("\x1b[200~" + file + "\x1b[201~")
 	}
 	d.stream.base, _ = body(d.p.Screen(true))
 	d.sent = true

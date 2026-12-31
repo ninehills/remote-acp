@@ -7,19 +7,19 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/coder/acp-go-sdk"
 	"github.com/ninehills/remote-acp/internal/store"
 )
 
-var Version = "0.1.0"
+var Version = "0.2.0"
 
 type Runner func(context.Context, *Turn, string) error
 
 type server struct {
 	db       *store.DB
+	wire     *wire
 	conn     *acp.AgentSideConnection
 	run      Runner
 	commands []acp.AvailableCommand
@@ -34,6 +34,7 @@ func Serve(ctx context.Context, db *store.DB, run Runner) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	w := newWire(ctx, os.Stdout, s.commands)
+	s.wire = w
 	s.conn = acp.NewAgentSideConnection(s, w, w.in)
 	s.conn.SetLogger(slog.New(slog.DiscardHandler))
 	go w.read(os.Stdin)
@@ -52,9 +53,12 @@ func Serve(ctx context.Context, db *store.DB, run Runner) {
 func (s *server) Initialize(context.Context, acp.InitializeRequest) (acp.InitializeResponse, error) {
 	caps := acp.SessionCapabilities{List: &acp.SessionListCapabilities{}, Options: &acp.SessionOptionsCapabilities{}}
 	return acp.InitializeResponse{
-		ProtocolVersion:   acp.ProtocolVersionNumber,
-		AgentInfo:         &acp.Implementation{Name: "remote-acp", Version: Version},
-		AgentCapabilities: acp.AgentCapabilities{LoadSession: true, SessionCapabilities: caps},
+		ProtocolVersion: acp.ProtocolVersionNumber,
+		AgentInfo:       &acp.Implementation{Name: "remote-acp", Version: Version},
+		AgentCapabilities: acp.AgentCapabilities{
+			LoadSession: true, SessionCapabilities: caps,
+			PromptCapabilities: acp.PromptCapabilities{Image: true, EmbeddedContext: true},
+		},
 	}, nil
 }
 
@@ -134,15 +138,19 @@ func (s *server) prompt(ctx context.Context, p acp.PromptRequest) error {
 	if err != nil {
 		return err
 	}
-	prompt, err := promptText(p.Prompt)
-	if err != nil {
+	if len(p.Prompt) == 0 {
+		p.Prompt = s.wire.takePrompt(p.SessionId)
+	}
+	var input promptInput
+	defer input.close()
+	if err := input.prepare(p.Prompt); err != nil {
 		return err
 	}
 	n, err := s.db.Begin(ctx, p.SessionId, p.Prompt)
 	if err != nil {
 		return err
 	}
-	t := &Turn{Session: session, Number: n, server: s}
+	t := &Turn{Session: session, Number: n, server: s, Images: input.images}
 	if name, arg, ok := s.control(p.Prompt); ok {
 		return t.control(ctx, name, arg)
 	}
@@ -151,26 +159,7 @@ func (s *server) prompt(ctx context.Context, p acp.PromptRequest) error {
 			return err
 		}
 	}
-	return s.run(ctx, t, prompt)
-}
-
-func promptText(blocks []acp.ContentBlock) (string, error) {
-	var parts []string
-	for _, b := range blocks {
-		switch {
-		case b.Text != nil:
-			parts = append(parts, b.Text.Text)
-		case b.ResourceLink != nil:
-			parts = append(parts, fmt.Sprintf("%s <%s>", b.ResourceLink.Name, b.ResourceLink.Uri))
-		default:
-			return "", acp.NewInvalidParams("仅支持文本和资源链接")
-		}
-	}
-	prompt := strings.Join(parts, "\n")
-	if strings.TrimSpace(prompt) == "" || strings.ContainsRune(prompt, 0) {
-		return "", acp.NewInvalidParams("无效的提示词")
-	}
-	return prompt, nil
+	return s.run(ctx, t, input.text)
 }
 
 // SDK 在调用 Cancel 之前已经取消了对应 Prompt 的上下文。

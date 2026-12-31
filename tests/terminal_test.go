@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,6 +61,24 @@ func runTerminal() {
 	write("  PRIVATE_SENTINEL\r\n" + input)
 	report("idle", "", "")
 	const prompt = "\x1b[200~sample\x1b[201~\r"
+	if mode == "images" {
+		for i, mime := range []string{"image/png", "image/jpeg"} {
+			assertRead("\x1b[200~")
+			path, err := r.ReadString('\x1b')
+			if err != nil {
+				os.Exit(15)
+			}
+			assertRead("[201~")
+			data, err := os.ReadFile(strings.TrimSuffix(path, "\x1b"))
+			if err != nil || http.DetectContentType(data) != mime {
+				os.Exit(16)
+			}
+			// 在确认第 i 张图片前探测终端，提前送出的下一张图片或正文会打乱回包顺序。
+			write("\x1b[c")
+			assertRead("\x1b[?62;1;6;22c")
+			write(clear + fmt.Sprintf("  📎 %d media attached\r\n", i+1) + input)
+		}
+	}
 	if mode == "model" {
 		if len(os.Args) != 6 || os.Args[4] != "--model" || os.Args[5] != "selected-model" {
 			os.Exit(12)
@@ -87,6 +106,9 @@ func runTerminal() {
 	}
 	report("working", "", "")
 	switch os.Getenv("REMOTE_ACP_PTY_TEST") {
+	case "images":
+		write(clear + "> sample\r\n\r\n  收到两张图片\r\n\r\n" + input)
+		report("done", "", "Task complete")
 	case "lists":
 		const prefix = "> sample\r\n\r\n  配置如下：\r\n\r\n  • CPU：A • B\r\n  •"
 		write(clear + prefix + "\r\n" + input)
@@ -149,7 +171,7 @@ func runTerminal() {
 }
 
 func TestTerminal(t *testing.T) {
-	for _, mode := range []string{"lists", "question", "model", "redraw", "changed", "error", "quota", "exit", "orphan", "exit-blocked"} {
+	for _, mode := range []string{"lists", "images", "question", "model", "redraw", "changed", "error", "quota", "exit", "orphan", "exit-blocked"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			exe, err := os.Executable()
@@ -167,6 +189,14 @@ func TestTerminal(t *testing.T) {
 				c.newSelected("model", "selected-model")
 			} else {
 				c.newSession()
+			}
+			if mode == "images" {
+				first, _ := imageBlock(t, 32, "image/png")
+				second, _ := imageBlock(t, 32, "image/jpeg")
+				blob := object{"uri": "file:///image.jpg", "mimeType": "image/jpeg", "blob": second["data"]}
+				c.sendBlocks(3, object{"type": "text", "text": "sample"}, first, object{"type": "resource", "resource": blob})
+				c.expect(3, "收到两张图片")
+				return
 			}
 			started := time.Now()
 			c.prompt(3, "sample")

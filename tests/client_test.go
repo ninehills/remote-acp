@@ -57,6 +57,10 @@ func start(t *testing.T, db, cwd string, args ...string) *client {
 	c.send(1, "initialize", object{"protocolVersion": 1, "clientCapabilities": object{}})
 	resp, _ := c.read(1)
 	info, _ := resp["agentInfo"].(object)
+	prompts, _ := resp["agentCapabilities"].(object)["promptCapabilities"].(object)
+	if prompts["image"] != true || prompts["embeddedContext"] != true || prompts["audio"] == true {
+		t.Fatalf("附件能力声明错误 %v", prompts)
+	}
 	if info["name"] != "remote-acp" || info["version"] == "" || resp["protocolVersion"] != float64(1) || resp["agentCapabilities"].(object)["loadSession"] != true {
 		t.Fatal(resp)
 	}
