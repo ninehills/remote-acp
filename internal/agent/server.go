@@ -99,8 +99,9 @@ func (s *server) LoadSession(ctx context.Context, p acp.LoadSessionRequest) (acp
 	if err := s.db.Configure(ctx, session, p.Cwd, conf.selected, conf.selection()); err != nil {
 		return acp.LoadSessionResponse{}, err
 	}
+	var markdown agyMarkdown
 	err = s.db.Replay(ctx, p.SessionId, func(u acp.SessionUpdate) error {
-		return s.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: u})
+		return s.send(ctx, p.SessionId, u, &markdown)
 	})
 	return acp.LoadSessionResponse{ConfigOptions: conf.options()}, err
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,12 @@ func runTerminal() {
 	}
 	report("working", "", "")
 	switch os.Getenv("REMOTE_ACP_PTY_TEST") {
+	case "lists":
+		const prefix = "> sample\r\n\r\n  配置如下：\r\n\r\n  • CPU：A • B\r\n  •"
+		write(clear + prefix + "\r\n" + input)
+		time.Sleep(850 * time.Millisecond)
+		write(clear + prefix + " 内存\r\n      • 可用\r\n      • 交换区\r\n  • 系统\r\n\r\n    • 代码里的符号\r\n\r\n  ~~~text\r\n  • 原样\r\n  ~~~\r\n" + input)
+		report("done", "", "Task complete")
 	case "orphan":
 		cmd := exec.Command("sh", "-c", "trap '' HUP INT TERM; echo $$ > attached; exec sleep 10")
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -142,7 +149,7 @@ func runTerminal() {
 }
 
 func TestTerminal(t *testing.T) {
-	for _, mode := range []string{"question", "model", "redraw", "changed", "error", "quota", "exit", "orphan", "exit-blocked"} {
+	for _, mode := range []string{"lists", "question", "model", "redraw", "changed", "error", "quota", "exit", "orphan", "exit-blocked"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			exe, err := os.Executable()
@@ -163,6 +170,19 @@ func TestTerminal(t *testing.T) {
 			}
 			started := time.Now()
 			c.prompt(3, "sample")
+			if mode == "lists" {
+				chunks := c.expect(3, "配置如下：\n\n- CPU：A • B\n- 内存\n    - 可用\n    - 交换区\n- 系统\n\n  • 代码里的符号\n\n~~~text\n• 原样\n~~~")
+				if len(chunks) < 2 {
+					t.Fatal("列表未流式发送")
+				}
+				c.close()
+				d := start(t, db, dir, "agy")
+				history := d.load(c.session)
+				if len(history) != len(chunks)+1 || !reflect.DeepEqual(history[1:], chunks) {
+					t.Fatal("列表实时输出与历史回放不一致")
+				}
+				return
+			}
 			if mode == "exit-blocked" {
 				if !c.out.Scan() || !strings.Contains(c.out.Text(), "session/request_permission") {
 					t.Fatal("未收到问题")

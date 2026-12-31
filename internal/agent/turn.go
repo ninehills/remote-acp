@@ -11,8 +11,9 @@ import (
 
 type Turn struct {
 	store.Session
-	Number int64
-	server *server
+	Number   int64
+	server   *server
+	markdown agyMarkdown
 }
 
 func (t *Turn) Resolve(ctx context.Context, id string) error {
@@ -50,10 +51,11 @@ func (t *Turn) Emit(ctx context.Context, u acp.SessionUpdate) error {
 	if err := t.server.db.Append(t.ID, t.Number, u); err != nil {
 		return err
 	}
-	return t.server.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: t.ID, Update: u})
+	return t.server.send(ctx, t.ID, u, &t.markdown)
 }
 
 func (t *Turn) RecordAnswer(title, answer string) error {
+	t.markdown = agyMarkdown{}
 	return t.server.db.Append(t.ID, t.Number, acp.UpdateAgentMessageText(title), acp.UpdateUserMessageText(answer))
 }
 
