@@ -67,7 +67,8 @@ t3 thread start --local --provider acpRegistry_antigravity_remote --model gemini
 - 固定目标可用 `remote-acp codex --env <环境ID>` 或 `remote-acp agy --project <项目名>`。追加 `--thread <ID>` 或 `--conversation <ID>` 可接入已有云端会话，只回放接入后的记录。
 - 提示词、内嵌图片与资源、回复和工具事件以明文保存在用户配置目录的 `remote-acp/sessions.sqlite`。可用 `--db` 或 `REMOTE_ACP_DB` 指定路径，刷新和运行时需保持一致。
 - Codex 提供推理摘要和工具事件。AGY 支持审批与选择题，完整变更用 `agy agentview --remote-agent` 查看。
-- 取消会停止本地进程，云端进度可在官方客户端查看。适配器不启动客户端传入的本地 MCP 服务。
+- T3 Code 在本机编排任务。云端保留 Default 或 Plan 模式，适配器不转发 T3 本地工具说明，也不启动本地 MCP 服务。
+- 取消会停止本地进程，云端进度可在官方客户端查看。
 
 ## 开发
 
@@ -82,6 +83,8 @@ make check
 REMOTE_ACP_TEST_ENV_NAME=my-env REMOTE_ACP_TEST_PROJECT_NAME=org/repo make e2e-selection
 make e2e-attachments
 ```
+
+`make tck-codex` 和 `make tck-agy` 调用真实后端，默认跳过两项等待本地 MCP 连接的建议性检查。加 `TCK_MCP=1` 可运行完整套件。
 
 推送 `vX.Y.Z` 标签后，GitHub Actions 自动测试并发版。补发时打开 [Release 工作流](https://github.com/ninehills/remote-acp/actions/workflows/release.yml)，选择 **Run workflow** 并输入已有标签。
 

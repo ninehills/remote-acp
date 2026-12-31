@@ -13,7 +13,7 @@ import (
 	"github.com/ninehills/remote-acp/internal/store"
 )
 
-var Version = "0.2.0"
+var Version = "0.2.1"
 
 type Runner func(context.Context, *Turn, string) error
 
@@ -141,9 +141,10 @@ func (s *server) prompt(ctx context.Context, p acp.PromptRequest) error {
 	if len(p.Prompt) == 0 {
 		p.Prompt = s.wire.takePrompt(p.SessionId)
 	}
+	request, guidance := remoteRequest(p.Prompt)
 	var input promptInput
 	defer input.close()
-	if err := input.prepare(p.Prompt); err != nil {
+	if err := input.prepare(request); err != nil {
 		return err
 	}
 	n, err := s.db.Begin(ctx, p.SessionId, p.Prompt)
@@ -151,7 +152,7 @@ func (s *server) prompt(ctx context.Context, p acp.PromptRequest) error {
 		return err
 	}
 	t := &Turn{Session: session, Number: n, server: s, Images: input.images}
-	if name, arg, ok := s.control(p.Prompt); ok {
+	if name, arg, ok := s.control(request); ok {
 		return t.control(ctx, name, arg)
 	}
 	if s.dynamic() {
@@ -159,7 +160,7 @@ func (s *server) prompt(ctx context.Context, p acp.PromptRequest) error {
 			return err
 		}
 	}
-	return s.run(ctx, t, input.text)
+	return s.run(ctx, t, input.text+guidance)
 }
 
 // SDK 在调用 Cancel 之前已经取消了对应 Prompt 的上下文。

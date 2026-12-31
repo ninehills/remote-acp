@@ -60,7 +60,10 @@ func runTerminal() {
 	const clear = "\x1b[2J\x1b[H"
 	write("  PRIVATE_SENTINEL\r\n" + input)
 	report("idle", "", "")
-	const prompt = "\x1b[200~sample\x1b[201~\r"
+	prompt := "\x1b[200~sample\x1b[201~\r"
+	if mode == "lists" {
+		prompt = "\x1b[200~sample\n\n" + planMode + "\n\n" + runtimeNote + "\x1b[201~\r"
+	}
 	if mode == "images" {
 		for i, mime := range []string{"image/png", "image/jpeg"} {
 			assertRead("\x1b[200~")
@@ -199,8 +202,9 @@ func TestTerminal(t *testing.T) {
 				return
 			}
 			started := time.Now()
-			c.prompt(3, "sample")
 			if mode == "lists" {
+				request := t3Envelope("sample", planMode+t3LocalTools) + "\n" + runtimeNote + "\n\n" + linkingNote
+				c.prompt(3, request)
 				chunks := c.expect(3, "配置如下：\n\n- CPU：A • B\n- 内存\n    - 可用\n    - 交换区\n- 系统\n\n  • 代码里的符号\n\n~~~text\n• 原样\n~~~")
 				if len(chunks) < 2 {
 					t.Fatal("列表未流式发送")
@@ -208,11 +212,12 @@ func TestTerminal(t *testing.T) {
 				c.close()
 				d := start(t, db, dir, "agy")
 				history := d.load(c.session)
-				if len(history) != len(chunks)+1 || !reflect.DeepEqual(history[1:], chunks) {
+				if len(history) != len(chunks)+1 || history[0]["content"].(object)["text"] != request || !reflect.DeepEqual(history[1:], chunks) {
 					t.Fatal("列表实时输出与历史回放不一致")
 				}
 				return
 			}
+			c.prompt(3, "sample")
 			if mode == "exit-blocked" {
 				if !c.out.Scan() || !strings.Contains(c.out.Text(), "session/request_permission") {
 					t.Fatal("未收到问题")
