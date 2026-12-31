@@ -1,0 +1,9 @@
+/.local/
+/bin/
+/remote-acp
+*.sqlite*
+.DS_Store
+.env
+.env.*
+*.test
+coverage.out

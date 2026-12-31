@@ -1,0 +1,38 @@
+BINARY := $(CURDIR)/remote-acp
+TCK := uvx --from git+https://github.com/agentclientprotocol/acp-tck@v0.6.0 acp-tck
+TCK_codex = --env "$${REMOTE_ACP_ENV:-}"
+TCK_agy = --project "$${REMOTE_ACP_PROJECT:-}" --conversation "$${REMOTE_ACP_TEST_CONVERSATION:-}"
+export REMOTE_ACP_TEST_BINARY := $(BINARY)
+.PHONY: build check race e2e e2e-selection tck-codex tck-agy
+
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$(BINARY)" ./cmd/remote-acp
+
+check: build
+	@test -z "$(gofmt -l cmd internal tests)" || { gofmt -l cmd internal tests; exit 1; }
+	go vet ./...
+	golangci-lint run ./...
+	REMOTE_ACP_LIVE= go test -count=1 ./...
+
+race:
+	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	go build -race -o "$$tmp/remote-acp" ./cmd/remote-acp; \
+	GORACE=atexit_sleep_ms=0 REMOTE_ACP_LIVE= REMOTE_ACP_TEST_BINARY="$$tmp/remote-acp" go test -race -v -count=1 ./tests
+
+e2e: build
+	REMOTE_ACP_LIVE=codex go test -timeout 15m -v -count=1 -run '^(TestCloud|TestCodexInvalidEnv|TestCodexMidTurnCancel)$$' ./tests
+	REMOTE_ACP_LIVE=agy go test -timeout 20m -v -count=1 -run '^(TestCloud|TestAGY.*)$$' ./tests
+
+e2e-selection: build
+	@test -n "$$REMOTE_ACP_TEST_ENV_NAME" && test -n "$$REMOTE_ACP_TEST_PROJECT_NAME" || { echo "请设置 REMOTE_ACP_TEST_ENV_NAME 和 REMOTE_ACP_TEST_PROJECT_NAME"; exit 1; }
+	REMOTE_ACP_LIVE=codex REMOTE_ACP_TEST_TARGET="$$REMOTE_ACP_TEST_ENV_NAME" go test -timeout 14m -v -count=1 -run '^TestRuntimeSelection$$' ./tests
+	REMOTE_ACP_LIVE=agy REMOTE_ACP_TEST_TARGET="$$REMOTE_ACP_TEST_PROJECT_NAME" go test -timeout 14m -v -count=1 -run '^TestRuntimeSelection$$' ./tests
+
+tck-codex tck-agy: tck-%: build
+	umask 077 && mkdir -p .local/verify
+	umask 077 && $(TCK) --protocol-version 1 --timeout 180 --test-timeout 540 --close-grace 5 \
+		--cancel-prompt 'Write a 2000-word overview of rainbows. Do not use any tools.' \
+		--subagent-prompt 'Say hello without tools or delegation.' \
+		--subagent-cancel-prompt 'Write a long explanation of rainbows without tools or delegation.' \
+		--report-json "$(CURDIR)/.local/verify/$*-tck.json" \
+		-- "$(BINARY)" "$*" $(TCK_$*) --db "$(CURDIR)/.local/verify/$*-tck.sqlite"
