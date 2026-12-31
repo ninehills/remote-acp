@@ -14,7 +14,7 @@ import (
 	"github.com/ninehills/remote-acp/internal/store"
 )
 
-const Version = "0.3.0"
+var Version = "0.1.0"
 
 type Runner func(context.Context, *Turn, string) error
 

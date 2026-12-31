@@ -7,3 +7,4 @@
 .env.*
 *.test
 coverage.out
+/dist/

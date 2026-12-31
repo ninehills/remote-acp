@@ -1,4 +1,6 @@
 BINARY := $(CURDIR)/remote-acp
+VERSION ?= $(shell git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$$/\1/p')
+LDFLAGS := -s -w $(if $(VERSION),-X github.com/ninehills/remote-acp/internal/agent.Version=$(VERSION))
 TCK := uvx --from git+https://github.com/agentclientprotocol/acp-tck@v0.6.0 acp-tck
 TCK_codex = --env "$${REMOTE_ACP_ENV:-}"
 TCK_agy = --project "$${REMOTE_ACP_PROJECT:-}" --conversation "$${REMOTE_ACP_TEST_CONVERSATION:-}"
@@ -6,7 +8,7 @@ export REMOTE_ACP_TEST_BINARY := $(BINARY)
 .PHONY: build check race e2e e2e-selection tck-codex tck-agy
 
 build:
-	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$(BINARY)" ./cmd/remote-acp
+	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o "$(BINARY)" ./cmd/remote-acp
 
 check: build
 	@test -z "$(gofmt -l cmd internal tests)" || { gofmt -l cmd internal tests; exit 1; }
