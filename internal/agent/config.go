@@ -22,7 +22,8 @@ type configuration struct {
 	selected    catalog.Target
 	targets     []catalog.Target
 	locked      bool
-	model       string
+	model       catalog.Model
+	effort      string
 	models      []catalog.Model
 	modelLocked bool
 }
@@ -38,13 +39,21 @@ func (s *server) kind() (acp.SessionConfigId, string) {
 
 func (s *server) readConfig(ctx context.Context, session store.Session, refreshModels bool) (configuration, error) {
 	c := configuration{
-		model:       session.Model,
+		effort:      session.Effort,
 		selected:    catalog.Target{Name: session.Choice, ID: session.Target},
 		locked:      session.Remote != "",
 		modelLocked: session.Remote != "" && s.db.Scope().Backend == "codex",
 	}
 	var err error
 	c.models, err = s.db.Models(ctx, refreshModels)
+	if m, effort, found := catalog.Lookup(c.models, session.Model); found {
+		c.model = m
+		if effort != "" {
+			c.effort = effort
+		}
+	} else {
+		c.model = catalog.Model{ID: session.Model, Name: session.Model}
+	}
 	if err != nil || !s.dynamic() {
 		return c, err
 	}
@@ -58,7 +67,7 @@ func (s *server) config(ctx context.Context, session store.Session, initial []ac
 	if err != nil {
 		return c, err
 	}
-	seen := make(map[acp.SessionConfigId]bool, len(initial))
+	values := make(map[acp.SessionConfigId]string, len(initial))
 	for _, entry := range initial {
 		var id acp.SessionConfigId
 		switch {
@@ -67,28 +76,50 @@ func (s *server) config(ctx context.Context, session store.Session, initial []ac
 		case entry.Boolean != nil:
 			id = entry.Boolean.ConfigId
 		}
-		if id == "" || seen[id] {
+		if _, seen := values[id]; id == "" || seen {
 			return c, acp.NewInvalidParams("初始配置缺少 configId 或 configId 重复")
 		}
-		seen[id] = true
+		values[id] = ""
 		if entry.ValueId != nil {
-			// ACP 允许客户端复用过期的初始选项。显式切换时才返回校验错误。
-			_ = c.selectValue(id, string(entry.ValueId.Value))
+			values[id] = string(entry.ValueId.Value)
+		}
+	}
+	// 等级依赖模型。ACP 允许初始配置乱序，也允许复用过期选项。
+	for _, id := range []acp.SessionConfigId{"model", c.id, "effort"} {
+		if value := values[id]; value != "" {
+			_ = c.selectValue(id, value)
 		}
 	}
 	return c, nil
 }
 
 func (c *configuration) selectValue(id acp.SessionConfigId, value string) error {
-	if id == "model" {
-		model, ok := c.findModel(value)
+	switch id {
+	case "model":
+		model, effort, ok := c.findModel(value)
 		if !ok {
 			return acp.NewRequestError(-32602, "模型不在官方列表中，请用 /model --refresh 刷新。", nil)
 		}
-		if c.modelLocked && model != c.model {
+		if c.modelLocked && model.ID != c.model.ID {
 			return acp.NewRequestError(-32602, lockedModel, nil)
 		}
-		c.model = model
+		if model.ID != c.model.ID {
+			c.model = model
+			c.effort = model.DefaultEffort
+		}
+		if effort != "" {
+			c.effort = effort
+		}
+		return nil
+	case "effort":
+		if value == defaultValue && len(c.model.Levels) > 0 {
+			c.effort = c.model.DefaultEffort
+			return nil
+		}
+		if _, ok := c.model.Level(value); !ok {
+			return acp.NewRequestError(-32602, "当前模型不支持这个思考等级，请用 /effort 查看可选等级。", nil)
+		}
+		c.effort = value
 		return nil
 	}
 	target, ok := c.find(value)
@@ -121,19 +152,18 @@ func (c configuration) find(name string) (catalog.Target, bool) {
 	return catalog.Target{}, false
 }
 
-func (c configuration) findModel(id string) (string, bool) {
+func (c configuration) findModel(id string) (catalog.Model, string, bool) {
 	if id == defaultValue {
-		return "", true
+		return catalog.Model{}, "", true
 	}
-	if id == "" {
-		return "", false
+	if id != "" && id == c.model.ID {
+		return c.model, "", true
 	}
-	for _, m := range c.models {
-		if m.ID == id {
-			return id, true
-		}
-	}
-	return id, id == c.model
+	return catalog.Lookup(c.models, id)
+}
+
+func (c configuration) selection() catalog.Selection {
+	return c.model.Selection(c.effort)
 }
 
 func (c configuration) options() []acp.SessionConfigOption {
@@ -145,10 +175,13 @@ func (c configuration) options() []acp.SessionConfigOption {
 	for _, m := range c.models {
 		models = append(models, acp.SessionConfigSelectOption{Value: acp.SessionConfigValueId(m.ID), Name: m.Name})
 	}
-	model := selectOption("model", "模型", hint, c.model, models)
+	model := selectOption("model", "模型", hint, c.model.ID, models)
 	category := acp.SessionConfigOptionCategoryModel
 	model.Select.Category = &category
 	opts := []acp.SessionConfigOption{model}
+	if len(c.model.Levels) > 0 {
+		opts = append(opts, c.effortOption())
+	}
 	if c.id == "" {
 		return opts
 	}
@@ -163,6 +196,20 @@ func (c configuration) options() []acp.SessionConfigOption {
 		hint = lockedTarget
 	}
 	return append(opts, selectOption(c.id, c.label, hint, c.selected.Name, targets))
+}
+
+func (c configuration) effortOption() acp.SessionConfigOption {
+	var levels acp.SessionConfigSelectOptionsUngrouped
+	if c.effort == "" || c.model.DefaultEffort == "" {
+		levels = append(levels, acp.SessionConfigSelectOption{Value: defaultValue, Name: "默认（跟随官方 CLI）"})
+	}
+	for _, level := range c.model.Levels {
+		levels = append(levels, acp.SessionConfigSelectOption{Value: acp.SessionConfigValueId(level.ID), Name: level.Label()})
+	}
+	option := selectOption("effort", "思考等级", "选择当前模型的思考等级", c.effort, levels)
+	category := acp.SessionConfigOptionCategoryThoughtLevel
+	option.Select.Category = &category
+	return option
 }
 
 func selectOption(id acp.SessionConfigId, name, hint, selected string, values acp.SessionConfigSelectOptionsUngrouped) acp.SessionConfigOption {
@@ -217,7 +264,7 @@ func (s *server) SetSessionConfigOption(ctx context.Context, p acp.SetSessionCon
 	if err := c.selectValue(v.ConfigId, string(v.Value)); err != nil {
 		return resp, err
 	}
-	if err := s.db.Configure(ctx, session, session.Cwd, c.selected, c.model); err != nil {
+	if err := s.db.Configure(ctx, session, session.Cwd, c.selected, c.selection()); err != nil {
 		return resp, err
 	}
 	resp.ConfigOptions = c.options()

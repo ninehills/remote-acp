@@ -66,7 +66,7 @@ func (s *server) NewSession(ctx context.Context, p acp.NewSessionRequest) (acp.N
 	if err != nil {
 		return acp.NewSessionResponse{}, err
 	}
-	id, err := s.db.New(ctx, p.Cwd, conf.selected, conf.model)
+	id, err := s.db.New(ctx, p.Cwd, conf.selected, conf.selection())
 	return acp.NewSessionResponse{SessionId: id, ConfigOptions: conf.options()}, err
 }
 
@@ -96,7 +96,7 @@ func (s *server) LoadSession(ctx context.Context, p acp.LoadSessionRequest) (acp
 	if err != nil {
 		return acp.LoadSessionResponse{}, err
 	}
-	if err := s.db.Configure(ctx, session, p.Cwd, conf.selected, conf.model); err != nil {
+	if err := s.db.Configure(ctx, session, p.Cwd, conf.selected, conf.selection()); err != nil {
 		return acp.LoadSessionResponse{}, err
 	}
 	err = s.db.Replay(ctx, p.SessionId, func(u acp.SessionUpdate) error {

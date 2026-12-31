@@ -59,6 +59,9 @@ func Run(ctx context.Context, t *agent.Turn, prompt string) error {
 
 func arguments(t *agent.Turn) []string {
 	args := []string{"exec", "--cloud", "--json", "--skip-git-repo-check"}
+	if t.Effort != "" {
+		args = append(args, "--effort", t.Effort)
+	}
 	if t.Remote != "" {
 		args = append(args, "resume", t.Remote)
 	} else {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/ninehills/remote-acp/internal/agent"
@@ -23,10 +24,10 @@ const usage = `用法
 
 两个后端均支持以下选项
   --refresh       刷新并列出云环境或远端项目
-  --list-models   刷新并列出模型
+  --list-models   刷新并列出模型和思考等级
   --db PATH       指定本地 SQLite 文件，也可设置 REMOTE_ACP_DB
 
-省略固定目标时，在 ACP 客户端的模型菜单或通过 /model、/env、/project 选择。
+省略固定目标时，在 ACP 客户端的模型菜单或通过 /model、/effort、/env、/project 选择。
 通过 stdio 提供 ACP v1 服务，使用 PATH 中已登录的官方 CLI。`
 
 type options struct {
@@ -79,7 +80,7 @@ func (o *options) parse(args []string) error {
 	flags.Usage = func() { fmt.Fprintln(os.Stderr, usage) }
 	flags.StringVar(&o.path, "db", os.Getenv("REMOTE_ACP_DB"), "SQLite 数据库路径")
 	flags.BoolVar(&o.refresh, "refresh", false, "刷新目标列表")
-	flags.BoolVar(&o.models, "list-models", false, "刷新并列出模型")
+	flags.BoolVar(&o.models, "list-models", false, "刷新并列出模型和思考等级")
 	switch o.scope.Backend {
 	case "agy":
 		o.runner = agy.Run
@@ -125,7 +126,15 @@ func (o options) execute(ctx context.Context, db *store.DB) error {
 			return err
 		}
 		for _, m := range models {
-			fmt.Printf("%s\t%s\n", m.ID, m.Name)
+			line := m.ID + "\t" + m.Name
+			var levels []string
+			for _, level := range m.Levels {
+				levels = append(levels, level.ID)
+			}
+			if len(levels) > 0 {
+				line += "\t" + strings.Join(levels, ",")
+			}
+			fmt.Println(line)
 		}
 	case o.refresh:
 		targets, err := db.Refresh(ctx)

@@ -38,23 +38,26 @@ install -m 755 remote-acp-darwin-arm64 "$HOME/.local/bin/remote-acp"
 | Codex Cloud | `codex` | Codex 云环境 | `/env` |
 | Antigravity Remote | `agy` | AGY 远端项目 | `/project` |
 
-新建会话，点击输入框下方的**模型按钮**，选择提供方和模型，右侧可选环境或项目。首条回复会显示所选目标。
+新建会话，点击输入框下方的**模型按钮**。左侧选具体模型，右侧选**思考等级**和**云环境或项目**。首条回复会显示所选目标。
 
-- 也可单独发送 `/env my-env`、`/project org/repo` 或 `/model 模型ID`。名称自动解析为 ID。不带参数查看列表，加 `--refresh` 刷新。
-- 云端会话绑定后，切换环境、项目或 Codex 模型需新建会话。AGY 支持续聊时切换模型。
+- 选 `Gemini Neon` 和 `High` 会调用 `gemini-4-neon-high`。跟随 CLI 默认模型或选择无分档的模型时，隐藏思考等级。
+- 也可单独发送 `/env my-env`、`/project org/repo`、`/model 模型ID` 或 `/effort high`。不带参数查看列表，加 `--refresh` 刷新。
+- 续聊时两端都能调整思考等级，AGY 还能切换模型。切换环境、项目或 Codex 模型需新建会话。
 - 新增目标时，[创建并发布 Codex 环境](https://learn.chatgpt.com/docs/environments/cloud-environments#create-and-publish-an-environment)，或运行 `agy --remote-agent --new-project` [创建 AGY 项目](https://antigravity.google/docs/remote-agents/?tab=cli)，然后刷新对应列表。
 
 <details>
 <summary>通过 T3 CLI 或 Agent 参数指定模型和目标</summary>
 
-实例 ID 见提供方详情。模型 ID 可用 `remote-acp codex --list-models` 或 `remote-acp agy --list-models` 查询。
+实例 ID 见提供方详情。用 `remote-acp codex --list-models` 或 `remote-acp agy --list-models` 查询模型 ID 和等级。
 
 ```sh
-t3 thread start --local --provider acpRegistry_codex_cloud --model MODEL_ID \
-  --option 'env=my-env' . '查看仓库结构'
+t3 thread start --local --provider acpRegistry_codex_cloud --model gpt-6.3-astra \
+  --option env=my-env --option effort=medium . '查看仓库结构'
+t3 thread start --local --provider acpRegistry_antigravity_remote --model gemini-4-neon \
+  --option project=org/repo --option effort=high . '查看仓库结构'
 ```
 
-创建 Agent 时传 `target.model` 和 `target.options.env` 或 `target.options.project`。通过 `t3_thread_launch` 新建线程时，相同字段放在 `modelSelection` 下。
+创建 Agent 时传 `target.model`，在 `target.options` 中设置 `effort` 和 `env` 或 `project`。用 `t3_thread_launch` 新建线程时，相同字段放在 `modelSelection` 下。
 
 </details>
 

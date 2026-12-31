@@ -23,12 +23,15 @@ func TestRuntimeSelection(t *testing.T) {
 		t.Skip("设置 REMOTE_ACP_LIVE 和 REMOTE_ACP_TEST_TARGET，验证真实的会话选项")
 	}
 	key, label := "env", "Codex 云环境"
-	model := os.Getenv("REMOTE_ACP_TEST_CODEX_MODEL")
-	next := model
+	prefix := "REMOTE_ACP_TEST_" + strings.ToUpper(backend) + "_"
+	model, effort := os.Getenv(prefix+"MODEL"), os.Getenv(prefix+"EFFORT")
+	next, nextEffort := model, os.Getenv(prefix+"NEXT_EFFORT")
+	if nextEffort == "" {
+		nextEffort = effort
+	}
 	if backend == "agy" {
 		key, label = "project", "AGY 远端项目"
-		model = os.Getenv("REMOTE_ACP_TEST_AGY_MODEL")
-		next = os.Getenv("REMOTE_ACP_TEST_AGY_NEXT_MODEL")
+		next = os.Getenv(prefix + "NEXT_MODEL")
 		if next == "" {
 			next = model
 		}
@@ -67,14 +70,19 @@ func TestRuntimeSelection(t *testing.T) {
 		c.checkSelection(r, "model", model)
 		c.checkSelection(r, key, name)
 	}
+	if effort != "" {
+		c.selectTarget(8, "effort", effort)
+		r, _ = c.read(8)
+		c.checkSelection(r, "effort", effort)
+		c.checkSelection(r, "model", model)
+		c.checkSelection(r, key, name)
+	}
 	token := "RUN_" + uuid.NewString()[:8]
 	c.prompt(4, "只输出以下随机标记，不加任何其他文字、格式或标点，禁止使用工具。"+token)
 	first := c.expect(4, fmt.Sprintf("**%s** · \x60%s\x60\n\n%s", label, name, token))
-	if backend == "agy" && model != "" {
-		checkUsedModel(t, first, model)
-	}
 	native := c.checkSavedTarget(db, key, name)
 	thread := remote(t, db, c.session)
+	checkLiveSelection(t, backend, first, thread, model, effort)
 	c.close()
 	d := start(t, db, cwd, backend)
 	d.session = c.session
@@ -84,12 +92,22 @@ func TestRuntimeSelection(t *testing.T) {
 	d.checkSelection(r, key, name)
 	if model != "" {
 		d.checkSelection(r, "model", model)
+		if effort != "" {
+			d.checkSelection(r, "effort", effort)
+		}
 		if backend == "codex" {
 			d.selectTarget(9, "model", "default")
 			d.failure(9, -32602)
 		}
 		d.selectTarget(10, "model", next)
 		r, _ = d.read(10)
+		d.checkSelection(r, "model", next)
+		d.checkSelection(r, key, name)
+	}
+	if nextEffort != "" {
+		d.selectTarget(11, "effort", nextEffort)
+		r, _ = d.read(11)
+		d.checkSelection(r, "effort", nextEffort)
 		d.checkSelection(r, "model", next)
 		d.checkSelection(r, key, name)
 	}
@@ -100,20 +118,27 @@ func TestRuntimeSelection(t *testing.T) {
 	d.failure(3, -32602)
 	d.prompt(4, "只输出上一次对话里的随机标记，不加任何标点、格式或其他文字，禁止使用工具。")
 	second := d.expect(4, token)
-	if backend == "agy" && model != "" {
-		checkUsedModel(t, second, next)
-	}
-	if model != "" {
-		t.Logf("首轮配置 %s，重启后配置 %s", model, next)
-	}
+	checkLiveSelection(t, backend, second, thread, next, nextEffort)
 	if thread != remote(t, db, d.session) || native != d.checkSavedTarget(db, key, name) {
 		t.Fatal("重启后云端目标或会话 ID 有变化")
 	}
 	t.Logf("%s %s，已解析 ID，回放、绑定保护及重启续聊通过", label, name)
 }
 
-func checkUsedModel(t *testing.T, updates []object, model string) {
+func checkLiveSelection(t *testing.T, backend string, updates []object, thread, model, effort string) {
 	t.Helper()
+	if backend == "codex" {
+		if effort != "" {
+			checkCodexStatus(t, thread, model, effort)
+		}
+		return
+	}
+	if model == "" {
+		return
+	}
+	if effort != "" {
+		model += "-" + effort
+	}
 	for _, update := range updates {
 		if update["sessionUpdate"] != "usage_update" {
 			continue

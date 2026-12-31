@@ -3,12 +3,14 @@ package tests
 import (
 	"database/sql"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ninehills/remote-acp/internal/terminal"
 	_ "modernc.org/sqlite"
 )
 
@@ -60,5 +62,54 @@ func TestCodexMidTurnCancel(t *testing.T) {
 	c.expect(4, "AFTER_CODEX_CANCEL_6")
 	if id != remote(t, db, c.session) {
 		t.Fatal("取消后线程 ID 变化")
+	}
+}
+
+func checkCodexStatus(t *testing.T, thread, model, effort string) {
+	t.Helper()
+	cmd := exec.Command("codex", "resume", "--cloud", "--no-alt-screen", thread)
+	cmd.Dir = t.TempDir()
+	p, err := terminal.Open(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Close() }()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	timeout := time.After(time.Minute)
+	sent := false
+	for {
+		select {
+		case <-timeout:
+			t.Fatal("读取 Codex Cloud /status 超时")
+		case <-p.EOF:
+			t.Fatal("Codex Cloud /status 意外退出")
+		case <-p.Reports:
+		case <-tick.C:
+			screen := p.Screen(false)
+			if !sent && strings.Contains(screen, "›") && strings.Contains(strings.ToLower(screen), "gpt-") {
+				if err := p.Keys("/status"); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(200 * time.Millisecond)
+				if err := p.Keys("\r"); err != nil {
+					t.Fatal(err)
+				}
+				sent = true
+			}
+			for line := range strings.SplitSeq(screen, "\n") {
+				status, ok := strings.CutPrefix(strings.TrimSpace(line), "Model:")
+				if !sent || !ok || !strings.Contains(status, "(reasoning ") {
+					continue
+				}
+				status = strings.TrimSpace(status)
+				slug := strings.ReplaceAll(strings.ToLower(status), " ", "-")
+				if !strings.HasPrefix(slug, model+"-") || !strings.Contains(status, "(reasoning "+effort+")") {
+					t.Fatalf("云端模型或思考等级不符，期望 %s %s，实际 %s", model, effort, status)
+				}
+				t.Logf("Codex Cloud /status 确认 %s", status)
+				return
+			}
+		}
 	}
 }

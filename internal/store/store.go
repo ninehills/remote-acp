@@ -35,7 +35,7 @@ type DB struct {
 type Session struct {
 	ID                          acp.SessionId
 	Cwd, Target, Remote, Choice string
-	Model                       string
+	catalog.Selection
 }
 
 func Open(path string, scope Scope) (*DB, error) {
@@ -85,6 +85,9 @@ func Open(path string, scope Scope) (*DB, error) {
 		CREATE TABLE IF NOT EXISTS session_models (
 			session_id TEXT PRIMARY KEY REFERENCES sessions(id), model TEXT NOT NULL
 		);
+		CREATE TABLE IF NOT EXISTS session_efforts (
+			session_id TEXT PRIMARY KEY REFERENCES sessions(id), effort TEXT NOT NULL
+		);
 	`
 	// 多个客户端首次同时启用 WAL 时，SQLite 可能跳过 busy_timeout 直接报告 SQLITE_BUSY。
 	until := time.Now().Add(5 * time.Second)
@@ -118,7 +121,7 @@ func (d *DB) transaction(ctx context.Context, write func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-func (d *DB) New(ctx context.Context, cwd string, target catalog.Target, model string) (acp.SessionId, error) {
+func (d *DB) New(ctx context.Context, cwd string, target catalog.Target, selection catalog.Selection) (acp.SessionId, error) {
 	id := acp.SessionId(uuid.NewString())
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	err := d.transaction(ctx, func(tx *sql.Tx) error {
@@ -127,21 +130,21 @@ func (d *DB) New(ctx context.Context, cwd string, target catalog.Target, model s
 		if err != nil {
 			return err
 		}
-		return saveOptions(tx, Session{ID: id, Cwd: cwd}, cwd, target, model)
+		return saveOptions(tx, Session{ID: id, Cwd: cwd}, cwd, target, selection)
 	})
 	return id, err
 }
 
-func (d *DB) Configure(ctx context.Context, session Session, cwd string, target catalog.Target, model string) error {
-	if session.Cwd == cwd && session.Choice == target.Name && session.Model == model {
+func (d *DB) Configure(ctx context.Context, session Session, cwd string, target catalog.Target, selection catalog.Selection) error {
+	if session.Cwd == cwd && session.Choice == target.Name && session.Selection == selection {
 		return nil
 	}
 	return d.transaction(ctx, func(tx *sql.Tx) error {
-		return saveOptions(tx, session, cwd, target, model)
+		return saveOptions(tx, session, cwd, target, selection)
 	})
 }
 
-func saveOptions(tx *sql.Tx, session Session, cwd string, target catalog.Target, model string) error {
+func saveOptions(tx *sql.Tx, session Session, cwd string, target catalog.Target, selection catalog.Selection) error {
 	if cwd != session.Cwd {
 		if _, err := tx.Exec("UPDATE sessions SET cwd=? WHERE id=?", cwd, session.ID); err != nil {
 			return err
@@ -152,8 +155,13 @@ func saveOptions(tx *sql.Tx, session Session, cwd string, target catalog.Target,
 			return err
 		}
 	}
-	if model != session.Model {
-		_, err := tx.Exec("INSERT OR REPLACE INTO session_models(session_id, model) VALUES(?,?)", session.ID, model)
+	if selection.Model != session.Model {
+		if _, err := tx.Exec("INSERT OR REPLACE INTO session_models(session_id, model) VALUES(?,?)", session.ID, selection.Model); err != nil {
+			return err
+		}
+	}
+	if selection.Effort != session.Effort {
+		_, err := tx.Exec("INSERT OR REPLACE INTO session_efforts(session_id, effort) VALUES(?,?)", session.ID, selection.Effort)
 		return err
 	}
 	return nil
@@ -161,10 +169,11 @@ func saveOptions(tx *sql.Tx, session Session, cwd string, target catalog.Target,
 
 func (d *DB) Get(ctx context.Context, id acp.SessionId) (Session, error) {
 	s := Session{ID: id}
-	err := d.db.QueryRowContext(ctx, `SELECT s.cwd,s.remote_id,coalesce(t.name,''),coalesce(t.native_id,s.target),coalesce(m.model,'') FROM sessions s
+	err := d.db.QueryRowContext(ctx, `SELECT s.cwd,s.remote_id,coalesce(t.name,''),coalesce(t.native_id,s.target),coalesce(m.model,''),coalesce(e.effort,'') FROM sessions s
 		LEFT JOIN session_targets t ON s.id=t.session_id LEFT JOIN session_models m ON s.id=m.session_id
+		LEFT JOIN session_efforts e ON s.id=e.session_id
 		WHERE s.id=? AND s.backend=? AND s.target=? AND (?='' OR s.remote_id=?)`,
-		id, d.scope.Backend, d.scope.Target, d.scope.Remote, d.scope.Remote).Scan(&s.Cwd, &s.Remote, &s.Choice, &s.Target, &s.Model)
+		id, d.scope.Backend, d.scope.Target, d.scope.Remote, d.scope.Remote).Scan(&s.Cwd, &s.Remote, &s.Choice, &s.Target, &s.Model, &s.Effort)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, acp.NewRequestError(-32002, "Session not found", map[string]any{"sessionId": id})
 	}
