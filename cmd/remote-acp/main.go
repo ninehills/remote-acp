@@ -32,7 +32,6 @@ const usage = `用法
 
 type options struct {
 	scope   store.Scope
-	runner  agent.Runner
 	path    string
 	refresh bool
 	models  bool
@@ -83,11 +82,9 @@ func (o *options) parse(args []string) error {
 	flags.BoolVar(&o.models, "list-models", false, "刷新并列出模型和思考等级")
 	switch o.scope.Backend {
 	case "agy":
-		o.runner = agy.Run
 		flags.StringVar(&o.scope.Target, "project", "", "Antigravity 远端项目")
 		flags.StringVar(&o.scope.Remote, "conversation", "", "远端会话 ID")
 	case "codex":
-		o.runner = codex.Run
 		flags.StringVar(&o.scope.Target, "env", "", "云端环境 ID")
 		flags.StringVar(&o.scope.Remote, "thread", "", "云端线程 ID")
 	default:
@@ -144,8 +141,12 @@ func (o options) execute(ctx context.Context, db *store.DB) error {
 		for _, t := range targets {
 			fmt.Println(t.Name)
 		}
+	case o.scope.Backend == "agy":
+		backend := agy.New(db)
+		defer backend.Close()
+		agent.Serve(ctx, db, backend.Run)
 	default:
-		agent.Serve(ctx, db, o.runner)
+		agent.Serve(ctx, db, codex.Run)
 	}
 	return nil
 }

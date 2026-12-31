@@ -120,7 +120,7 @@ func (s *server) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptRes
 	s.active.Add(1)
 	s.mu.Unlock()
 	defer s.active.Done()
-	err := s.prompt(ctx, p)
+	response, err := s.prompt(ctx, p)
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return cancelled, nil
 	}
@@ -130,13 +130,14 @@ func (s *server) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptRes
 		}
 		return acp.PromptResponse{}, acp.NewRequestError(-32603, err.Error(), nil)
 	}
-	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
+	return response, nil
 }
 
-func (s *server) prompt(ctx context.Context, p acp.PromptRequest) error {
+func (s *server) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResponse, error) {
+	response := acp.PromptResponse{StopReason: acp.StopReasonEndTurn}
 	session, err := s.db.Get(ctx, p.SessionId)
 	if err != nil {
-		return err
+		return response, err
 	}
 	if len(p.Prompt) == 0 {
 		p.Prompt = s.wire.takePrompt(p.SessionId)
@@ -145,22 +146,23 @@ func (s *server) prompt(ctx context.Context, p acp.PromptRequest) error {
 	var input promptInput
 	defer input.close()
 	if err := input.prepare(request); err != nil {
-		return err
+		return response, err
 	}
 	n, err := s.db.Begin(ctx, p.SessionId, p.Prompt)
 	if err != nil {
-		return err
+		return response, err
 	}
-	t := &Turn{Session: session, Number: n, server: s, Images: input.images}
+	t := &Turn{Session: session, Number: n, server: s, Images: input.images, Response: response}
 	if name, arg, ok := s.control(request); ok {
-		return t.control(ctx, name, arg)
+		return response, t.control(ctx, name, arg)
 	}
 	if s.dynamic() {
 		if err := t.announceTarget(ctx); err != nil {
-			return err
+			return response, err
 		}
 	}
-	return s.run(ctx, t, input.text+guidance)
+	err = s.run(ctx, t, input.text+guidance)
+	return t.Response, err
 }
 
 // SDK 在调用 Cancel 之前已经取消了对应 Prompt 的上下文。

@@ -31,21 +31,35 @@ type dialogue struct {
 
 var errTrustOnce = errors.New("仅本轮信任目录")
 
-func Run(ctx context.Context, t *agent.Turn, prompt string) error {
+func (b *Backend) Run(ctx context.Context, t *agent.Turn, prompt string) error {
 	if t.Choice != "" && t.Target == "" {
 		t.Target = t.Choice
 	}
 	if !validPrompt(prompt) {
 		return acp.NewInvalidParams("提示词中含有终端控制字符")
 	}
-	err := run(ctx, t, prompt, false)
-	if errors.Is(err, errTrustOnce) && ctx.Err() == nil {
-		return run(ctx, t, prompt, true)
+	verified, once, err := b.db.AGYBinding(ctx, t.Session)
+	if err != nil {
+		return err
+	}
+	if once {
+		if err := confirmDirectory(ctx, t); err != nil {
+			return err
+		}
+	}
+	if verified {
+		if handled, err := b.resume(ctx, t, prompt); handled || err != nil {
+			return err
+		}
+	}
+	err = b.runPTY(ctx, t, prompt, once)
+	if !once && errors.Is(err, errTrustOnce) && ctx.Err() == nil {
+		return b.runPTY(ctx, t, prompt, true)
 	}
 	return err
 }
 
-func run(ctx context.Context, t *agent.Turn, prompt string, trustOnce bool) error {
+func (b *Backend) runPTY(ctx context.Context, t *agent.Turn, prompt string, trustOnce bool) error {
 	dir, err := os.MkdirTemp("", "remote-acp-")
 	if err != nil {
 		return err
@@ -78,6 +92,9 @@ func run(ctx context.Context, t *agent.Turn, prompt string, trustOnce bool) erro
 		// 新建会话的状态行可能先给出本机 ID，退出提示才给出 --remote-agent 可用的 ID。
 		if id := resumeID(frame); id != "" {
 			if bindErr := t.Bind(id); bindErr != nil {
+				return bindErr
+			}
+			if bindErr := b.db.ConfirmAGY(t.Session, trustOnce); bindErr != nil {
 				return bindErr
 			}
 		}

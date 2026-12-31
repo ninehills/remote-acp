@@ -88,6 +88,10 @@ func Open(path string, scope Scope) (*DB, error) {
 		CREATE TABLE IF NOT EXISTS session_efforts (
 			session_id TEXT PRIMARY KEY REFERENCES sessions(id), effort TEXT NOT NULL
 		);
+		CREATE TABLE IF NOT EXISTS agy_bindings (
+			session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+			remote_id TEXT NOT NULL, cwd TEXT NOT NULL, trust_once INTEGER NOT NULL
+		);
 	`
 	// 多个客户端首次同时启用 WAL 时，SQLite 可能跳过 busy_timeout 直接报告 SQLITE_BUSY。
 	until := time.Now().Add(5 * time.Second)
@@ -108,6 +112,25 @@ func Open(path string, scope Scope) (*DB, error) {
 func (d *DB) Close() error { return d.db.Close() }
 
 func (d *DB) Scope() Scope { return d.scope }
+
+// agy acp 也接受本地会话 ID。只有远端 CLI 实际确认过的会话和目录才能走原生续聊。
+func (d *DB) ConfirmAGY(s Session, trustOnce bool) error {
+	_, err := d.db.Exec(`INSERT OR REPLACE INTO agy_bindings(session_id,remote_id,cwd,trust_once)
+		VALUES(?,?,?,?)`, s.ID, s.Remote, s.Cwd, trustOnce)
+	return err
+}
+
+func (d *DB) AGYBinding(ctx context.Context, s Session) (verified, trustOnce bool, err error) {
+	if s.Remote == "" {
+		return false, false, nil
+	}
+	err = d.db.QueryRowContext(ctx, `SELECT trust_once FROM agy_bindings
+		WHERE session_id=? AND remote_id=? AND cwd=?`, s.ID, s.Remote, s.Cwd).Scan(&trustOnce)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	return err == nil, trustOnce, err
+}
 
 func (d *DB) transaction(ctx context.Context, write func(*sql.Tx) error) error {
 	tx, err := d.db.BeginTx(ctx, nil)

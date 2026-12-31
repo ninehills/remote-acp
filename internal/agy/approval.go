@@ -12,7 +12,23 @@ import (
 
 	"github.com/buildkite/osc7501"
 	"github.com/coder/acp-go-sdk"
+	"github.com/ninehills/remote-acp/internal/agent"
 )
+
+func confirmDirectory(ctx context.Context, t *agent.Turn) error {
+	opts := []acp.PermissionOption{
+		{OptionId: "once", Kind: acp.PermissionOptionKindAllowOnce, Name: "仅本轮信任此目录"},
+		{OptionId: "reject", Kind: acp.PermissionOptionKindRejectOnce, Name: "拒绝"},
+	}
+	key, err := t.Ask(ctx, "Trust this folder? "+t.Cwd, opts, acp.ToolCallId(fmt.Sprintf("agy-%d-trust", t.Number)))
+	if err != nil {
+		return err
+	}
+	if key != "once" {
+		return context.Canceled
+	}
+	return nil
+}
 
 func (d *dialogue) blocked(ctx context.Context) error {
 	if d.state.Kind == osc7501.KindAuth {

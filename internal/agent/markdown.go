@@ -13,7 +13,7 @@ func (s *server) send(ctx context.Context, id acp.SessionId, u acp.SessionUpdate
 		if u.UserMessageChunk != nil {
 			*md = agyMarkdown{}
 		}
-		if a := u.AgentMessageChunk; a != nil && a.Content.Text != nil {
+		if a := u.AgentMessageChunk; a != nil && a.Content.Text != nil && a.Meta["remote-acp/agy"] == nil {
 			a.Content.Text.Text = md.chunk(a.Content.Text.Text)
 		}
 	}

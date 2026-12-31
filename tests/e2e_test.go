@@ -118,11 +118,26 @@ func TestRuntimeSelection(t *testing.T) {
 	d.failure(3, -32602)
 	d.prompt(4, "只输出上一次对话里的随机标记，不加任何标点、格式或其他文字，禁止使用工具。")
 	second := d.expect(4, token)
+	if backend == "agy" {
+		requireNative(t, second)
+	}
 	checkLiveSelection(t, backend, second, thread, next, nextEffort)
 	if thread != remote(t, db, d.session) || native != d.checkSavedTarget(db, key, name) {
 		t.Fatal("重启后云端目标或会话 ID 有变化")
 	}
 	t.Logf("%s %s，已解析 ID，回放、绑定保护及重启续聊通过", label, name)
+}
+
+func requireNative(t *testing.T, updates []object) {
+	t.Helper()
+	for _, u := range updates {
+		meta, _ := u["_meta"].(object)
+		status, _ := meta["remote-acp/agy"].(object)
+		if u["sessionUpdate"] == "agent_message_chunk" && status["transport"] == "acp" {
+			return
+		}
+	}
+	t.Fatal("未收到 agy acp 原生续聊文本")
 }
 
 func checkLiveSelection(t *testing.T, backend string, updates []object, thread, model, effort string) {
@@ -146,7 +161,7 @@ func checkLiveSelection(t *testing.T, backend string, updates []object, thread, 
 		meta, _ := update["_meta"].(object)
 		status, _ := meta["remote-acp/agy"].(object)
 		if status["model"] == model {
-			t.Logf("AGY 官方状态行确认 %s", model)
+			t.Logf("AGY 回合确认 %s", model)
 			return
 		}
 	}
@@ -184,6 +199,9 @@ func TestCloud(t *testing.T) {
 	first := c.expect(3, token)
 	id := remote(t, db, c.session)
 	second := c.expect(4, token)
+	if backend == "agy" {
+		requireNative(t, second)
+	}
 	c.close()
 	d := start(t, db, cwd, runArgs...)
 	history := d.load(c.session)
@@ -250,7 +268,7 @@ func TestCloud(t *testing.T) {
 			return ""
 		}
 		d.prompt(4, "请必须使用内置的 ask_question 向用户提问工具，显示一个单选题，请我选择青色或橙色。等我选了以后只回复所选颜色。不要读写文件或执行命令。")
-		d.expect(4, "橙色")
+		requireNative(t, d.expect(4, "橙色"))
 		if !asked {
 			t.Fatal("未收到交互式提问")
 		}

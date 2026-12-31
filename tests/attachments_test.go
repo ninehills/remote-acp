@@ -198,7 +198,10 @@ func TestCloudAttachments(t *testing.T) {
 			text += fmt.Sprintf("\n\n[Attached image \"图%d\" is saved at: /local/attachment-%d]", i, i)
 		}
 		client.sendBlocks(3, append([]object{{"type": "text", "text": text}}, images...)...)
-		client.expect(3, strings.Join(names, " "))
+		updates := client.expect(3, strings.Join(names, " "))
+		if backend == "agy" && client != c {
+			requireNative(t, updates)
+		}
 		return images
 	}
 	first := ask(c, "image/png", "image/jpeg")

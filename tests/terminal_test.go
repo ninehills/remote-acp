@@ -46,6 +46,10 @@ func (p testTerminal) report(state, kind, msg string) {
 
 func runTerminal() {
 	mode := os.Getenv("REMOTE_ACP_PTY_TEST")
+	if mode == "tck" && len(os.Args) == 2 && os.Args[1] == "acp" {
+		runNativeCLI()
+		return
+	}
 	if len(os.Args) == 3 && os.Args[2] == "models" {
 		if mode == "model" || mode == "tck" {
 			fmt.Println("selected-model\tSelected Model")
@@ -191,19 +195,25 @@ func runTerminal() {
 	write("\r\nResume with --remote-agent -c (or command below):\r\nagy --remote-agent --conversation=" + terminalID + "\r\n")
 }
 
+func terminalFixture(t *testing.T, mode string) string {
+	t.Helper()
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(exe, filepath.Join(dir, "agy")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("REMOTE_ACP_PTY_TEST", mode)
+	return dir
+}
+
 func TestTerminal(t *testing.T) {
 	for _, mode := range []string{"lists", "images", "question", "model", "redraw", "changed", "error", "quota", "exit", "orphan", "exit-blocked"} {
 		t.Run(mode, func(t *testing.T) {
-			dir := t.TempDir()
-			exe, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = os.Symlink(exe, filepath.Join(dir, "agy")); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-			t.Setenv("REMOTE_ACP_PTY_TEST", mode)
+			dir := terminalFixture(t, mode)
 			db := filepath.Join(dir, "pty.sqlite")
 			c := start(t, db, dir, "agy")
 			if mode == "model" {

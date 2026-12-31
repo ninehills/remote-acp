@@ -13,6 +13,7 @@ type Turn struct {
 	store.Session
 	Images   []string
 	Number   int64
+	Response acp.PromptResponse
 	server   *server
 	markdown agyMarkdown
 }
@@ -61,8 +62,8 @@ func (t *Turn) RecordAnswer(title, answer string) error {
 }
 
 func (t *Turn) Ask(ctx context.Context, title string, opts []acp.PermissionOption, id acp.ToolCallId) (acp.PermissionOptionId, error) {
-	res, err := t.server.conn.RequestPermission(ctx, acp.RequestPermissionRequest{
-		SessionId: t.ID, Options: opts, ToolCall: acp.ToolCallUpdate{ToolCallId: id, Title: acp.PatchSet(title), Status: acp.PatchSet(acp.ToolCallStatusPending)},
+	res, err := t.RequestPermission(ctx, acp.RequestPermissionRequest{
+		Options: opts, ToolCall: acp.ToolCallUpdate{ToolCallId: id, Title: acp.PatchSet(title), Status: acp.PatchSet(acp.ToolCallStatusPending)},
 	})
 	if err != nil {
 		return "", err
@@ -70,10 +71,22 @@ func (t *Turn) Ask(ctx context.Context, title string, opts []acp.PermissionOptio
 	if res.Outcome.Selected == nil {
 		return "", context.Canceled
 	}
-	for _, o := range opts {
+	return res.Outcome.Selected.OptionId, nil
+}
+
+func (t *Turn) RequestPermission(ctx context.Context, p acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
+	p.SessionId = t.ID
+	res, err := t.server.conn.RequestPermission(ctx, p)
+	if err != nil || res.Outcome.Cancelled != nil {
+		return res, err
+	}
+	if res.Outcome.Selected == nil {
+		return acp.RequestPermissionResponse{}, errors.New("客户端返回了无效审批结果")
+	}
+	for _, o := range p.Options {
 		if o.OptionId == res.Outcome.Selected.OptionId {
-			return o.OptionId, nil
+			return res, nil
 		}
 	}
-	return "", errors.New("客户端返回了未知审批选项")
+	return acp.RequestPermissionResponse{}, errors.New("客户端返回了未知审批选项")
 }
