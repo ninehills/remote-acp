@@ -79,12 +79,15 @@ git clone https://github.com/ninehills/remote-acp.git
 cd remote-acp
 make build
 make check
+make tck  # 本地并行运行两个后端的 ACP 协议测试，首次运行需 uvx 下载 acp-tck
 # 以下命令会调用两个真实后端并消耗额度
 REMOTE_ACP_TEST_ENV_NAME=my-env REMOTE_ACP_TEST_PROJECT_NAME=org/repo make e2e-selection
 make e2e-attachments
 ```
 
-`make tck-codex` 和 `make tck-agy` 调用真实后端，默认跳过两项等待本地 MCP 连接的建议性检查。加 `TCK_MCP=1` 可运行完整套件。
+`make tck-codex` 和 `make tck-agy` 可单独运行。本地 TCK 使用测试 CLI，输入未变时复用上次通过的结果。`TCK_FORCE=1 make tck` 可强制重测。
+
+`make tck-live-codex` 和 `make tck-live-agy` 会多次请求真实云端并消耗额度。默认跳过两项本地 MCP 连接检查，加 `TCK_MCP=1` 可启用。
 
 推送 `vX.Y.Z` 标签后，GitHub Actions 自动测试并发版。补发时打开 [Release 工作流](https://github.com/ninehills/remote-acp/actions/workflows/release.yml)，选择 **Run workflow** 并输入已有标签。
 

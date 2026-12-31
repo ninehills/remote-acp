@@ -18,18 +18,42 @@ import (
 	"github.com/buildkite/osc7501"
 )
 
-const terminalID = "00000000-0000-4000-8000-000000000004"
+const (
+	terminalID    = "00000000-0000-4000-8000-000000000004"
+	terminalInput = "────────────\r\n>\r\n────────────\r\n"
+	terminalClear = "\x1b[2J\x1b[H"
+)
+
+type testTerminal struct {
+	*bufio.Reader
+	io.Writer
+}
+
+func (p testTerminal) expect(want string) {
+	got := make([]byte, len(want))
+	if _, err := io.ReadFull(p, got); err != nil || string(got) != want {
+		os.Exit(4)
+	}
+}
+
+func (p testTerminal) write(s string) {
+	_, _ = io.WriteString(p.Writer, s)
+}
+
+func (p testTerminal) report(state, kind, msg string) {
+	p.write(string((osc7501.Report{State: state, Kind: kind, Msg: msg, App: "antigravity", Progress: -1}).Encode()))
+}
 
 func runTerminal() {
 	mode := os.Getenv("REMOTE_ACP_PTY_TEST")
 	if len(os.Args) == 3 && os.Args[2] == "models" {
-		if mode == "model" {
+		if mode == "model" || mode == "tck" {
 			fmt.Println("selected-model\tSelected Model")
 		}
 		return
 	}
 	time.AfterFunc(12*time.Second, func() { os.Exit(10) })
-	if os.Args[1] != "--remote-agent" || os.Getenv("AGY_CLI_OSC7501") != "on" || !strings.Contains(os.Args[3], `"altScreenMode":"never"`) {
+	if len(os.Args) < 4 || os.Args[1] != "--remote-agent" || os.Getenv("AGY_CLI_OSC7501") != "on" || !strings.Contains(os.Args[3], `"altScreenMode":"never"`) {
 		os.Exit(2)
 	}
 	stty := exec.Command("stty", "raw", "-echo")
@@ -37,17 +61,8 @@ func runTerminal() {
 	if stty.Run() != nil {
 		os.Exit(3)
 	}
-	r := bufio.NewReader(os.Stdin)
-	assertRead := func(want string) {
-		got := make([]byte, len(want))
-		if _, err := io.ReadFull(r, got); err != nil || string(got) != want {
-			os.Exit(4)
-		}
-	}
-	write := func(s string) { _, _ = io.WriteString(os.Stdout, s) }
-	report := func(state, kind, msg string) {
-		write(string((osc7501.Report{State: state, Kind: kind, Msg: msg, App: "antigravity", Progress: -1}).Encode()))
-	}
+	r := testTerminal{bufio.NewReader(os.Stdin), os.Stdout}
+	assertRead, write, report := r.expect, r.write, r.report
 	write(osc7501.Query[:4])
 	time.Sleep(12 * time.Millisecond)
 	write(osc7501.Query[4:])
@@ -56,10 +71,13 @@ func runTerminal() {
 	assertRead("\x1b[?62;1;6;22c")
 	write("\x1b[6n")
 	assertRead("\x1b[1;1R")
-	const input = "────────────\r\n>\r\n────────────\r\n"
-	const clear = "\x1b[2J\x1b[H"
+	const input, clear = terminalInput, terminalClear
 	write("  PRIVATE_SENTINEL\r\n" + input)
 	report("idle", "", "")
+	if mode == "tck" {
+		r.runTCK()
+		return
+	}
 	prompt := "\x1b[200~sample\x1b[201~\r"
 	if mode == "lists" {
 		prompt = "\x1b[200~sample\n\n" + planMode + "\n\n" + runtimeNote + "\x1b[201~\r"

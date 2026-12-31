@@ -9,6 +9,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "codex" && os.Getenv("REMOTE_ACP_PTY_TEST") == "tck" {
+		runTCKCodex()
+		return
+	}
 	if filepath.Base(os.Args[0]) == "agy" && os.Getenv("REMOTE_ACP_PTY_TEST") != "" {
 		runTerminal()
 		return
