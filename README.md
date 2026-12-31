@@ -8,12 +8,12 @@
 curl -fsSL https://github.com/ninehills/remote-acp/releases/latest/download/install.sh | sh
 ```
 
-支持 macOS、Linux 的 arm64 和 amd64。脚本校验 SHA-256 后安装到 `~/.local/bin/remote-acp`，再次运行即可升级。
+支持 macOS 和 Linux（arm64、amd64）。脚本校验 SHA-256 后安装到 `~/.local/bin/remote-acp`。再次运行即可升级。
 
 <details>
 <summary>手动安装</summary>
 
-从 [Releases](https://github.com/ninehills/remote-acp/releases/latest) 下载对应文件后，在下载目录执行。以下示例适用于 Apple 芯片的 Mac。
+在 [Releases](https://github.com/ninehills/remote-acp/releases/latest) 下载对应文件。以 Apple 芯片的 Mac 为例，在下载目录执行以下命令。
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -31,7 +31,7 @@ install -m 755 remote-acp-darwin-arm64 "$HOME/.local/bin/remote-acp"
 ~/.local/bin/remote-acp agy --refresh     # AGY 1.6.3+
 ```
 
-打开 **设置 → 智能体提供方 → 添加提供方 → 手动设置 → 运行本地命令**。命令填安装脚本打印的绝对路径，参数只填一行，不加引号。
+打开 **设置 → 智能体提供方 → 添加提供方 → 手动设置 → 运行本地命令**。命令填安装脚本输出的绝对路径，参数只填一行，不加引号。
 
 | 提供方名称 | 参数 | 会话选项 | 查看或切换 |
 | --- | --- | --- | --- |
@@ -41,7 +41,7 @@ install -m 755 remote-acp-darwin-arm64 "$HOME/.local/bin/remote-acp"
 新建会话，点击输入框下方的**模型按钮**，选择提供方和模型，右侧可选环境或项目。首条回复会显示所选目标。
 
 - 也可单独发送 `/env my-env`、`/project org/repo` 或 `/model 模型ID`。名称自动解析为 ID。不带参数查看列表，加 `--refresh` 刷新。
-- 首次绑定云端会话后，切换环境、项目或 Codex 模型需新建会话。AGY 支持续聊时切换模型。
+- 云端会话绑定后，切换环境、项目或 Codex 模型需新建会话。AGY 支持续聊时切换模型。
 - 新增目标时，[创建并发布 Codex 环境](https://learn.chatgpt.com/docs/environments/cloud-environments#create-and-publish-an-environment)，或运行 `agy --remote-agent --new-project` [创建 AGY 项目](https://antigravity.google/docs/remote-agents/?tab=cli)，然后刷新对应列表。
 
 <details>
@@ -58,11 +58,12 @@ t3 thread start --local --provider acpRegistry_codex_cloud --model MODEL_ID \
 
 </details>
 
-## 续聊与数据
+## 会话与数据
 
 - 固定目标可用 `remote-acp codex --env <环境ID>` 或 `remote-acp agy --project <项目名>`。追加 `--thread <ID>` 或 `--conversation <ID>` 可接入已有云端会话，只回放接入后的记录。
-- 提示词、回复和工具事件以明文保存在系统用户配置目录的 `remote-acp/sessions.sqlite`。用 `--db` 或 `REMOTE_ACP_DB` 可更换路径。刷新列表和运行服务应使用同一数据库。
-- Codex 提供推理摘要和工具事件。AGY 支持审批与选择题，完整变更用 `agy agentview --remote-agent` 查看。取消会停止本地进程，云端进度可在官方客户端查看。
+- 提示词、回复和工具事件以明文保存在用户配置目录的 `remote-acp/sessions.sqlite`。可用 `--db` 或 `REMOTE_ACP_DB` 指定路径，刷新和运行时需保持一致。
+- Codex 提供推理摘要和工具事件。AGY 支持审批与选择题，完整变更用 `agy agentview --remote-agent` 查看。
+- 取消会停止本地进程，云端进度可在官方客户端查看。适配器不启动客户端传入的本地 MCP 服务。
 
 ## 开发
 
@@ -77,6 +78,6 @@ make check
 REMOTE_ACP_TEST_ENV_NAME=my-env REMOTE_ACP_TEST_PROJECT_NAME=org/repo make e2e-selection
 ```
 
-推送 `vX.Y.Z` 标签后，GitHub Actions 自动测试并发布四个平台的二进制、安装脚本和 `SHA256SUMS`。
+推送 `vX.Y.Z` 标签后，GitHub Actions 自动测试并发版。补发时打开 [Release 工作流](https://github.com/ninehills/remote-acp/actions/workflows/release.yml)，选择 **Run workflow** 并输入已有标签。
 
 [MIT License](LICENSE)
