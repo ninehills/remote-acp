@@ -13,7 +13,7 @@ import (
 	"github.com/ninehills/remote-acp/internal/store"
 )
 
-var Version = "0.3.0"
+var Version = "0.3.1"
 
 type Runner func(context.Context, *Turn, string) error
 
