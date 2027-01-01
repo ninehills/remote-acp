@@ -35,6 +35,7 @@ type DB struct {
 type Session struct {
 	ID                          acp.SessionId
 	Cwd, Target, Remote, Choice string
+	LastReply                   time.Time
 	catalog.Selection
 }
 
@@ -192,13 +193,22 @@ func saveOptions(tx *sql.Tx, session Session, cwd string, target catalog.Target,
 
 func (d *DB) Get(ctx context.Context, id acp.SessionId) (Session, error) {
 	s := Session{ID: id}
-	err := d.db.QueryRowContext(ctx, `SELECT s.cwd,s.remote_id,coalesce(t.name,''),coalesce(t.native_id,s.target),coalesce(m.model,''),coalesce(e.effort,'') FROM sessions s
+	// Begin 在 CLI 启动前就更新了时间。只有用户输入的失败回合不能算作最近一次回复。
+	var replied sql.NullString
+	err := d.db.QueryRowContext(ctx, `SELECT s.cwd,s.remote_id,coalesce(t.name,''),coalesce(t.native_id,s.target),coalesce(m.model,''),coalesce(e.effort,''),
+		CASE WHEN s.backend='codex' AND s.remote_id<>'' THEN (
+			SELECT CASE WHEN json_extract(payload,'$.sessionUpdate')<>'user_message_chunk' THEN s.updated_at END
+			FROM events WHERE session_id=s.id ORDER BY seq DESC LIMIT 1
+		) END FROM sessions s
 		LEFT JOIN session_targets t ON s.id=t.session_id LEFT JOIN session_models m ON s.id=m.session_id
 		LEFT JOIN session_efforts e ON s.id=e.session_id
 		WHERE s.id=? AND s.backend=? AND s.target=? AND (?='' OR s.remote_id=?)`,
-		id, d.scope.Backend, d.scope.Target, d.scope.Remote, d.scope.Remote).Scan(&s.Cwd, &s.Remote, &s.Choice, &s.Target, &s.Model, &s.Effort)
+		id, d.scope.Backend, d.scope.Target, d.scope.Remote, d.scope.Remote).Scan(&s.Cwd, &s.Remote, &s.Choice, &s.Target, &s.Model, &s.Effort, &replied)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, acp.NewRequestError(-32002, "Session not found", map[string]any{"sessionId": id})
+	}
+	if replied.Valid {
+		s.LastReply, _ = time.Parse(time.RFC3339Nano, replied.String)
 	}
 	return s, err
 }

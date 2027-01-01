@@ -107,11 +107,28 @@ func (p *Console) Keys(s string) error {
 }
 
 func (p *Console) Close() error {
+	return p.close(true)
+}
+
+// 只断开本地终端。Ctrl+C 可能中断其他客户端正在执行的远端任务。
+func (p *Console) Detach() {
+	_ = p.close(false)
+}
+
+func (p *Console) close(interrupt bool) error {
 	close(p.quit)
 	defer func() { _ = p.vt.Close() }()
 	defer func() { _ = p.pt.Close() }()
-	_ = p.Keys("\x03")
-	_ = p.Keys("\x03")
+	if interrupt {
+		_ = p.Keys("\x03")
+		_ = p.Keys("\x03")
+	} else {
+		select {
+		case <-p.EOF:
+		default:
+			_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGTERM)
+		}
+	}
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		select {
 		case <-p.EOF:
@@ -120,7 +137,7 @@ func (p *Console) Close() error {
 				return p.err
 			case <-time.After(400 * time.Millisecond):
 				_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
-				return errors.New("agy 退出后仍有进程占用终端")
+				return errors.New("CLI 退出后仍有进程占用终端")
 			}
 		case <-time.After(1200 * time.Millisecond):
 			_ = syscall.Kill(-p.cmd.Process.Pid, sig)
@@ -128,5 +145,5 @@ func (p *Console) Close() error {
 	}
 	_ = p.pt.Close()
 	<-p.EOF
-	return errors.New("agy 退出超时")
+	return errors.New("CLI 退出超时")
 }

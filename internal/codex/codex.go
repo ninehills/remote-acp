@@ -2,7 +2,6 @@ package codex
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,14 +25,19 @@ type item struct {
 }
 
 type event struct {
-	Type   string
-	Thread string `json:"thread_id"`
-	Item   item
+	Type    string
+	Thread  string `json:"thread_id"`
+	Item    item
+	Message string
+	Error   json.RawMessage
 }
 
 var errBusy = errors.New("云端线程仍在处理上一回合，请稍后续聊")
 
 func Run(ctx context.Context, t *agent.Turn, prompt string) error {
+	if t.Remote != "" && time.Since(t.LastReply) >= 30*time.Minute {
+		prepareResume(ctx, t)
+	}
 	if t.Remote == "" && t.Target == "" && t.Choice != "" {
 		id, err := catalog.ResolveCodex(ctx, t.Choice)
 		if err != nil {
@@ -118,7 +122,7 @@ func execute(ctx context.Context, t *agent.Turn, prompt string) error {
 		return errBusy
 	}
 	if exit != nil || !stream.completed || stream.failed {
-		return stderr.failure(exit, t.Target != "" && t.Remote == "")
+		return stream.failure(exit, stderr.b.String())
 	}
 	if t.Remote == "" {
 		return errors.New("云端未返回 thread_id")
@@ -127,11 +131,12 @@ func execute(ctx context.Context, t *agent.Turn, prompt string) error {
 }
 
 type stream struct {
-	turn              *agent.Turn
-	seen              map[string]string
-	tools             map[string]bool
-	completed, failed bool
-	lastMessage       string
+	turn                       *agent.Turn
+	seen                       map[string]string
+	tools                      map[string]bool
+	started, completed, failed bool
+	problem                    diagnostic
+	lastMessage                string
 }
 
 func (s *stream) read(ctx context.Context, out io.Reader) (bool, error) {
@@ -155,10 +160,13 @@ func (s *stream) handle(ctx context.Context, e event) error {
 	switch e.Type {
 	case "thread.started":
 		return s.turn.Bind(e.Thread)
+	case "turn.started":
+		s.started = true
 	case "turn.completed":
 		s.completed = true
 	case "turn.failed", "error":
 		s.failed = true
+		s.problem.addEvent(e)
 	case "item.started", "item.updated", "item.completed":
 		i := e.Item
 		switch i.Type {
@@ -220,29 +228,4 @@ func (s *stream) tool(ctx context.Context, i item, done bool) error {
 		title = i.Type
 	}
 	return s.turn.Emit(ctx, acp.StartToolCall(id, title, acp.WithStartKind(kind), acp.WithStartStatus(status), acp.WithStartContent(content)))
-}
-
-type diagnostic struct{ b bytes.Buffer }
-
-func (d *diagnostic) Write(p []byte) (int, error) {
-	d.b.Write(p[:min(len(p), 8192-d.b.Len())])
-	return len(p), nil
-}
-
-func (d *diagnostic) failure(exit error, env bool) error {
-	msg := strings.ToLower(d.b.String())
-	switch {
-	case strings.Contains(msg, "login") || strings.Contains(msg, "unauthorized"):
-		return acp.NewAuthRequired("请先运行 codex login")
-	case strings.Contains(msg, "waiting for approval or user input"):
-		return errors.New("云端线程正在等待审批或用户输入，请在 Codex 交互客户端中继续")
-	case strings.Contains(msg, "model") && (strings.Contains(msg, "unsupported") || strings.Contains(msg, "not available") || strings.Contains(msg, "not found") || strings.Contains(msg, "invalid model")):
-		return errors.New("所选模型在 Codex Cloud 中不可用，请用 /model --refresh 刷新列表")
-	case strings.Contains(msg, "environment") || env && strings.Contains(msg, "code: 3,"):
-		return errors.New("云端环境不可用，请检查 --env")
-	case exit != nil:
-		return fmt.Errorf("codex exec --cloud 异常退出 (%w)", exit)
-	default:
-		return errors.New("云端回合失败或缺少 turn.completed")
-	}
 }
